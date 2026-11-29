@@ -1,0 +1,31 @@
+[package]
+name = "base-zk-benchmarks"
+description = "ZK proof benchmarking for Base load-test runs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# alloy
+alloy-eips.workspace = true
+alloy-primitives.workspace = true
+
+# base
+base-load-tests.workspace = true
+base-optimism-rpc.workspace = true
+base-prover-service-client.workspace = true
+base-prover-service-protocol.workspace = true
+
+# misc
+url.workspace = true
+eyre.workspace = true
+serde_json.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+tokio = { workspace = true, features = ["time"] }
+serde = { workspace = true, features = ["derive"] }

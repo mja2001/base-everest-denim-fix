@@ -1,0 +1,624 @@
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+homepage = "https://github.com/base/base"
+repository = "https://github.com/base/base"
+exclude = [".github/"]
+
+[workspace]
+resolver = "2"
+exclude = ["actions/fixtures", "crates/proof/zk/programs"]
+members = [
+  "acceptance",
+  "actions/*",
+  "bin/[a-o]*",
+  "bin/[q-z]*",
+  "bin/proposer",
+  "bin/prover-*",
+  "bin/prover/*",
+  "crates/batcher/*",
+  "crates/builder/*",
+  "crates/common/*",
+  "crates/consensus/*",
+  "crates/execution/*",
+  "crates/infra/*",
+  "crates/proof/[a-r]*",
+  "crates/proof/sub*",
+  "crates/proof/[u-y]*",
+  "crates/proof/prover-service/[a-r]*",
+  "crates/proof/tee/*",
+  "crates/proof/zk/backend/elfs",
+  "crates/proof/zk/backend/scripts",
+  "crates/proof/zk/*",
+  "crates/utilities/*",
+  "etc/tools/*",
+  "etc/systems",
+]
+default-members = [
+  "bin/[a-o]*",
+  "bin/[q-z]*",
+  "bin/proposer",
+  "bin/prover-*",
+  "bin/prover/*",
+]
+
+[workspace.metadata.cargo-udeps.ignore]
+normal = ["rustls-platform-verifier"]
+
+[workspace.lints.rust]
+missing-debug-implementations = "warn"
+missing-docs = "warn"
+unreachable-pub = "warn"
+unused-must-use = "deny"
+rust-2018-idioms = "deny"
+unnameable-types = "warn"
+
+[workspace.lints.rustdoc]
+all = "warn"
+
+[workspace.lints.clippy]
+# Baseline - enable all default clippy lints
+all = { level = "warn", priority = -1 }
+
+# === Performance & Cloning ===
+missing-const-for-fn = "warn"
+redundant-clone = "warn"
+clone-on-ref-ptr = "warn"
+unnecessary-to-owned = "warn"
+cloned-instead-of-copied = "warn"
+flat-map-option = "warn"
+implicit-clone = "warn"
+or-fun-call = "warn"
+
+# === Code Style ===
+wildcard-imports = "warn"
+use-self = "warn"
+option-if-let-else = "warn"
+uninlined-format-args = "warn"
+manual-string-new = "warn"
+single-char-pattern = "warn"
+redundant-else = "warn"
+match-same-arms = "warn"
+
+# === Safety & Documentation ===
+undocumented-unsafe-blocks = "warn"
+doc-markdown = "warn"
+
+# === Debugging Artifacts ===
+dbg-macro = "warn"
+
+# === Code Quality ===
+branches-sharing-code = "warn"
+derive-partial-eq-without-eq = "warn"
+explicit-into-iter-loop = "warn"
+explicit-iter-loop = "warn"
+iter-with-drain = "warn"
+needless-pass-by-ref-mut = "warn"
+string-lit-as-bytes = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies are rarely stepped into, so strip their debug info. This applies
+# to all dependencies (`*`) but NOT workspace crates, which keep the
+# line-tables-only debug info above. It also disables debug info in C/C++ build
+# scripts (rocksdb, mdbx, jemalloc, ...), which is the single largest consumer
+# of `target` disk.
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+debug = "none"
+strip = "symbols"
+panic = "unwind"
+codegen-units = 16
+
+[profile.maxperf]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
+# `release` sets `strip = "symbols"` (see above). This profile keeps `release` codegen identical
+# (opt-level=3, lto="thin", codegen-units=16, panic="unwind") while restoring
+# symbols. Debug info is not loaded at runtime, so it costs nothing but binary
+# size.
+[profile.release-symbols]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"
+
+# `cargo bench` inherits `release`, which strips symbols. iai-callgrind drives Callgrind,
+# which needs the symbol table and debug info to locate the benchmark function it toggles
+# collection on — without them every counter reads zero. Keep optimizations, restore
+# symbols. Debug info is not loaded at runtime, so wall-clock (Criterion) benches are
+# unaffected.
+[profile.bench]
+inherits = "release"
+debug = true
+strip = false
+
+# Docker profiling builds add `-Cforce-frame-pointers=yes` in docker-bake.hcl.
+# Move it here once profile-rustflags is stabilized (tracking: rust-lang/cargo#10271).
+[profile.profiling]
+inherits = "release"
+lto = false
+debug = "line-tables-only"
+strip = "none"
+
+# CI profile: optimized for fast GHA builds and minimal disk usage
+[profile.ci]
+inherits = "dev"
+debug = false
+incremental = false
+
+[workspace.dependencies]
+# Base Primitives
+base-bundles = { path = "crates/common/bundles" }
+base-common-signer = { path = "crates/common/signer" }
+base-common-chains = { path = "crates/common/chains" }
+base-common-network = { path = "crates/common/network" }
+base-common-rpc-types = { path = "crates/common/rpc-types" }
+base-precompile-macros = { path = "crates/common/precompile-macros" }
+base-common-evm = { path = "crates/common/evm", default-features = false }
+base-common-flz = { path = "crates/common/flz", default-features = false }
+base-common-evm2 = { path = "crates/common/evm2", default-features = false }
+base-common-blobs = { path = "crates/common/blobs", default-features = false }
+base-common-l1-fees = { path = "crates/common/l1-fees", default-features = false }
+base-common-genesis = { path = "crates/common/genesis", default-features = false }
+base-common-base-tx = { path = "crates/common/base-tx", default-features = false }
+base-common-consensus = { path = "crates/common/consensus", default-features = false }
+base-common-precompiles = { path = "crates/common/precompiles", default-features = false }
+base-precompile-storage = { path = "crates/common/precompile-storage", default-features = false }
+base-common-rpc-types-engine = { path = "crates/common/rpc-types-engine", default-features = false }
+base-observability-events = { path = "crates/common/observability-events", default-features = false }
+
+# Builder
+base-builder-cli = { path = "crates/builder/cli" }
+base-builder-core = { path = "crates/builder/core" }
+base-builder-metering = { path = "crates/builder/metering" }
+
+# Consensus
+base-consensus-cli = { path = "crates/consensus/cli" }
+base-consensus-rpc = { path = "crates/consensus/rpc" }
+base-consensus-safedb = { path = "crates/consensus/safedb" }
+base-protocol = { path = "crates/consensus/protocol", default-features = false }
+base-consensus-disc = { path = "crates/consensus/disc", default-features = false }
+base-consensus-peers = { path = "crates/consensus/peers", default-features = false }
+base-consensus-node = { path = "crates/consensus/service", default-features = false }
+base-consensus-derive = { path = "crates/consensus/derive", default-features = false }
+base-consensus-engine = { path = "crates/consensus/engine", default-features = false }
+base-consensus-gossip = { path = "crates/consensus/gossip", default-features = false }
+base-consensus-sources = { path = "crates/consensus/sources", default-features = false }
+base-consensus-upgrades = { path = "crates/consensus/upgrades", default-features = false }
+base-consensus-providers = { path = "crates/consensus/providers", default-features = false }
+
+# Execution
+base-node-core = { path = "crates/execution/node" }
+base-execution-cli = { path = "crates/execution/cli" }
+base-execution-evm = { path = "crates/execution/evm" }
+base-execution-rpc = { path = "crates/execution/rpc" }
+base-metering = { path = "crates/execution/metering" }
+base-node-runner = { path = "crates/execution/runner" }
+base-execution-exex = { path = "crates/execution/exex" }
+base-execution-trie = { path = "crates/execution/trie" }
+base-txpool-rpc = { path = "crates/execution/txpool-rpc" }
+base-execution-txpool = { path = "crates/execution/txpool" }
+base-proofs-extension = { path = "crates/execution/proofs" }
+base-tx-forwarding = { path = "crates/execution/tx-forwarding" }
+base-shadow-indexer = { path = "crates/execution/shadow-indexer" }
+base-execution-chainspec = { path = "crates/execution/chainspec" }
+base-execution-consensus = { path = "crates/execution/consensus" }
+base-txpool-tracing = { path = "crates/execution/txpool-tracing" }
+base-execution-payload-builder = { path = "crates/execution/payload" }
+base-execution-payer-rpc = { path = "crates/execution/payer-rpc" }
+base-execution-base-tx-rpc = { path = "crates/execution/base-tx-rpc" }
+base-shadow-indexer-db = { path = "crates/execution/shadow-indexer-db" }
+base-execution-base-tx-rpc-node = { path = "crates/execution/base-tx-rpc-node" }
+base-execution-base-tx = { path = "crates/execution/base-tx", default-features = false }
+
+# Infra
+base-acceptance = { path = "acceptance" }
+base-roxy = { path = "crates/infra/roxy" }
+basectl-cli = { path = "crates/infra/basectl" }
+base-fee-jobs = { path = "crates/infra/fee-jobs" }
+base-sidecrush = { path = "crates/infra/sidecrush" }
+audit-archiver-lib = { path = "crates/infra/audit" }
+base-snark-e2e = { path = "crates/infra/snark-e2e" }
+base-load-tests = { path = "crates/infra/load-tests" }
+base-withdrawer = { path = "crates/infra/withdrawer" }
+base-snapshotter = { path = "crates/infra/snapshotter" }
+base-telemetry-service = { path = "crates/infra/telemetry" }
+base-zk-benchmarks = { path = "crates/infra/zk-benchmarks" }
+base-shadow-metrics = { path = "crates/infra/shadow-metrics" }
+base-challenger-e2e = { path = "crates/infra/challenger-e2e" }
+base-zk-fork-dispute = { path = "crates/infra/zk-fork-dispute" }
+
+# Proof
+base-proof-rpc = { path = "crates/proof/rpc" }
+base-proposer = { path = "crates/proof/proposer" }
+base-proof-worker = { path = "crates/proof/worker" }
+base-challenger = { path = "crates/proof/challenge" }
+base-proof-zk-host = { path = "crates/proof/zk/host" }
+base-proof-zk-utils = { path = "crates/proof/zk/utils" }
+base-proof-contracts = { path = "crates/proof/contracts" }
+base-proof-submission = { path = "crates/proof/submission" }
+base-proof-zk-witness = { path = "crates/proof/zk/witness" }
+base-prover-service = { path = "crates/proof/prover-service" }
+base-proof-tee-registrar = { path = "crates/proof/tee/registrar" }
+base-prover-service-db = { path = "crates/proof/prover-service/db" }
+base-proof-tee-nitro-host = { path = "crates/proof/tee/nitro-host" }
+base-proof = { path = "crates/proof/proof", default-features = false }
+base-proof-mpt = { path = "crates/proof/mpt", default-features = false }
+base-proof-tee-nitro-enclave = { path = "crates/proof/tee/nitro-enclave" }
+base-proof-host = { path = "crates/proof/host", default-features = false }
+base-prover-service-client = { path = "crates/proof/prover-service/client" }
+base-proof-tee-nitro-verifier = { path = "crates/proof/tee/nitro-verifier" }
+base-proof-client = { path = "crates/proof/client", default-features = false }
+base-proof-driver = { path = "crates/proof/driver", default-features = false }
+base-prover-service-protocol = { path = "crates/proof/prover-service/protocol" }
+base-proof-executor = { path = "crates/proof/executor", default-features = false }
+base-proof-preimage = { path = "crates/proof/preimage", default-features = false }
+base-proof-zk-backend = { path = "crates/proof/zk/backend", default-features = false }
+base-proof-primitives = { path = "crates/proof/primitives", default-features = false }
+
+# Succinct (OP Succinct / SP1 proving)
+base-proof-succinct-elfs = { path = "crates/proof/zk/backend/elfs" }
+
+# Batcher
+base-batcher-cli = { path = "crates/batcher/cli" }
+base-batcher-core = { path = "crates/batcher/core" }
+base-batcher-admin = { path = "crates/batcher/admin" }
+base-batcher-source = { path = "crates/batcher/source" }
+base-batcher-encoder = { path = "crates/batcher/encoder" }
+base-batcher-service = { path = "crates/batcher/service" }
+base-comp = { path = "crates/batcher/comp", default-features = false }
+
+# Utilities
+base-jwt = { path = "crates/utilities/jwt" }
+base-retry = { path = "crates/utilities/retry" }
+base-health = { path = "crates/utilities/health" }
+base-cli-utils = { path = "crates/utilities/cli" }
+base-l1-head = { path = "crates/utilities/l1-head" }
+base-reth-cli = { path = "crates/utilities/reth-cli" }
+base-test-utils = { path = "crates/utilities/test-utils" }
+base-tx-manager = { path = "crates/utilities/tx-manager" }
+base-optimism-rpc = { path = "crates/utilities/optimism-rpc" }
+base-trusted-proxy = { path = "crates/utilities/trusted-proxy" }
+base-upgrade-signal = { path = "crates/utilities/upgrade-signal" }
+base-balance-monitor = { path = "crates/utilities/balance-monitor" }
+base-metrics = { path = "crates/utilities/metrics", default-features = false }
+base-runtime = { path = "crates/utilities/runtime", default-features = false }
+
+# revm
+revm = { version = "43.0.3", default-features = false }
+revm-bytecode = { version = "43.0.0", default-features = false }
+revm-precompile = { version = "43.0.3", default-features = false }
+
+# evm2
+evm2 = { git = "https://github.com/alloy-rs/evm2", rev = "9b037449c846515624ff6afde739f2b764851446", default-features = false }
+
+# alloy
+alloy-signer = "2.5.0"
+alloy-pubsub = "2.3.0"
+alloy-network = "2.5.0"
+alloy-provider = "2.5.0"
+alloy-contract = "2.5.0"
+alloy-json-rpc = "2.5.0"
+alloy-transport = "2.5.0"
+alloy-rpc-types = "2.5.0"
+alloy-hardforks = "0.4.11"
+alloy-sol-macro = "1.6.1"
+alloy-rpc-client = "2.5.0"
+alloy-signer-local = "2.5.0"
+alloy-transport-ws = "2.3.0"
+alloy-signer-ledger = "2.5.0"
+alloy-node-bindings = "2.5.0"
+alloy-transport-http = "2.3.0"
+alloy-rpc-types-beacon = "2.5.0"
+alloy-rlp = { version = "0.3.16", default-features = false }
+alloy-trie = { version = "0.9.8", default-features = false }
+alloy-eips = { version = "2.5.0", default-features = false }
+alloy-evm = { version = "0.39.0", default-features = false }
+alloy-serde = { version = "2.5.0", default-features = false }
+alloy-chains = { version = "0.2.33", default-features = false }
+alloy-genesis = { version = "2.5.0", default-features = false }
+alloy-consensus = { version = "2.5.0", default-features = false }
+alloy-sol-types = { version = "1.6.1", default-features = false }
+revm-inspectors = { version = "0.44.3", default-features = false }
+alloy-primitives = { version = "1.6.1", default-features = false }
+alloy-rpc-types-eth = { version = "2.5.0", default-features = false }
+alloy-rpc-types-debug = { version = "2.5.0", default-features = false }
+alloy-rpc-types-txpool = { version = "2.5.0", default-features = false }
+alloy-rpc-types-engine = { version = "2.5.0", default-features = false }
+alloy-network-primitives = { version = "2.3.0", default-features = false }
+
+# reth
+reth-zstd-compressors = { version = "0.8.2", default-features = false }
+reth-primitives-traits = { version = "0.8.2", default-features = false }
+reth-db = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-cli = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-ipc = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-evm = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-rpc = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-revm = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-trie = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-exex = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-tasks = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-ecies = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-config = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-errors = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-db-api = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-discv4 = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-discv5 = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-trie-db = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-rpc-api = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-network = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-net-nat = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-tracing = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-eth-wire = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-provider = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-cli-util = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-node-api = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-db-common = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-rpc-layer = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-node-core = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-consensus = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-chainspec = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-cli-runner = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-rpc-convert = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-network-api = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-network-p2p = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-storage-api = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-rpc-eth-api = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-chain-state = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-trie-common = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-engine-tree = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-codecs = { version = "0.8.2", default-features = false, features = ["alloy"] }
+reth-payload-util = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-node-builder = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-node-metrics = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-cli-commands = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-evm-ethereum = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-tracing-otlp = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-testing-utils = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-rpc-eth-types = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-network-peers = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-node-ethereum = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-trie-parallel = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-rpc-engine-api = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-e2e-test-utils = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-eth-wire-types = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-payload-builder = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-execution-types = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-execution-cache = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-exex-test-utils = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-rpc-server-types = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-transaction-pool = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-execution-errors = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-payload-validator = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-payload-primitives = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-ethereum-primitives = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-basic-payload-builder = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-payload-builder-primitives = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef" }
+reth-prune-types = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef", default-features = false }
+reth-stages-types = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef", default-features = false }
+reth-storage-errors = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef", default-features = false }
+reth-ethereum-forks = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef", default-features = false }
+reth-consensus-common = { git = "https://github.com/base/reth", rev = "2b20e42de9c42b51ea0fb56599fda3c2f22640ef", default-features = false }
+
+# tokio
+tokio = "1.53.1"
+tokio-util = "0.7.19"
+tokio-stream = "0.1.17"
+# Match Reth's websocket stack instead of resolving a second incompatible version.
+tokio-tungstenite = "0.29.0"
+
+# async
+futures = "0.3.31"
+reqwest = "0.13.1"
+async-stream = "0.3"
+async-channel = "2.5"
+async-trait = "0.1.83"
+
+# grpc
+tonic = "0.14"
+
+# rpc
+jsonrpsee = "0.26.0"
+jsonrpsee-core = "0.26.0"
+jsonrpsee-types = "0.26.0"
+
+# cli
+clap = "4.6.5"
+ratatui = "0.30.0"
+indicatif = "0.18"
+crossterm = "0.29"
+tracing-indicatif = "0.3"
+
+# tracing
+tracing-appender = "0.2.5"
+tracing-subscriber = "0.3.22"
+tracing = { version = "0.1.43", default-features = false }
+
+# OpenTelemetry
+opentelemetry = "0.32"
+opentelemetry_sdk = { version = "0.32", default-features = false }
+opentelemetry-http = { version = "0.32", default-features = false }
+
+# metrics
+cadence = "1.5"
+ordered-float = "5"
+metrics = { version = "0.24.3", default-features = false }
+metrics-util = { version = "0.20.3", default-features = false }
+metrics-process = { version = "2.4.3", default-features = false }
+metrics-exporter-prometheus = { version = "0.18.3", default-features = false }
+
+# aws
+aws-nitro-enclaves-nsm-api = "0.4"
+aws-config = { version = "1.1.7", default-features = false }
+aws-sdk-s3 = { version = "1.106.0", default-features = false }
+aws-sdk-ec2 = { version = "1.217.0", default-features = false }
+aws-credential-types = { version = "1.1.7", default-features = false }
+aws-sdk-elasticloadbalancingv2 = { version = "1.109.0", default-features = false }
+
+# SP1 v6.10.0 (Hypercube) — used by crates/proof/zk
+sp1-prover-types = "=6.10.0"
+sp1-sdk = { version = "=6.10.0" }
+sp1-cluster-utils = { git = "https://github.com/succinctlabs/sp1-cluster", tag = "v2.9.0" }
+sp1-cluster-common = { git = "https://github.com/succinctlabs/sp1-cluster", tag = "v2.9.0" }
+sp1-cluster-artifact = { git = "https://github.com/succinctlabs/sp1-cluster", tag = "v2.9.0" }
+
+# crypto
+sha3 = "0.10"
+k256 = "0.13"
+p256 = "0.13"
+p384 = "0.13"
+blake3 = "1.8"
+getrandom = "0.4"
+rustls = "0.23.43"
+secp256k1 = "0.30"
+hex-literal = "1.1"
+x509-parser = "0.17"
+sha2 = { version = "0.10", default-features = false }
+c-kzg = { version = "2.1.5", default-features = false }
+kzg-rs = { version = "0.2.9", default-features = false }
+ark-ff = { version = "0.6.0", default-features = false }
+coins-bip32 = { version = "0.12", default-features = false }
+coins-bip39 = { version = "0.12", default-features = false }
+ark-bls12-381 = { version = "0.6.0", default-features = false }
+
+# http
+url = "2.5"
+http = "1.4"
+hyper = "1.9"
+tower = "0.5"
+http-body = "1.0"
+hyper-util = "0.1.11"
+http-body-util = "0.1.3"
+axum = { version = "0.8.9", default-features = false }
+tower-http = { version = "0.6", features = ["limit", "timeout"] }
+
+# p2p
+ipnet = "2.11"
+discv5 = { git = "https://github.com/sigp/discv5", rev = "7663c00" }
+libp2p = "0.56.0"
+multihash = "0.19"
+libp2p-identity = "0.2.12"
+unsigned-varint = { version = "0.8", default-features = false }
+
+# serde
+rkyv = "0.8"
+bincode = "2"
+ciborium = "0.2"
+serde_repr = "0.1"
+serde_bytes = "0.11"
+serde_with = "3.8.1"
+serde_cbor = "0.11.2"
+serde_yaml = "0.9.34"
+ethereum_ssz = "0.10.4"
+ethereum_ssz_derive = "0.10.4"
+toml = { version = "1.0", default-features = false }
+serde = { version = "1.0.228", default-features = false }
+serde_json = { version = "1.0.151", default-features = false }
+
+# testing
+arbtest = "0.3"
+mockall = "0.14"
+tempfile = "3.27"
+rstest = "0.26.1"
+criterion = "0.8"
+serial_test = "3"
+httpmock = "0.8.2"
+proptest = "1.10.0"
+similar-asserts = "1"
+iai-callgrind = "0.16.1"
+arbitrary = { version = "1", default-features = false }
+testcontainers = { version = "0.25", default-features = false }
+testcontainers-modules = { version = "0.13", default-features = false }
+
+# docker
+bollard = "0.19.4"
+
+# compression
+snap = "1"
+zstd = "0.13"
+tar = "0.4.46"
+miniz_oxide = "0.9.0"
+brotli = { version = "8.0.2", default-features = false }
+
+# database
+redb = "2"
+sqlx = { version = "0.8", default-features = false }
+rocksdb = { version = "0.24", default-features = false }
+
+# errors
+eyre = "0.6"
+anyhow = "1.0"
+backtrace = "0.3"
+thiserror = { version = "2.0", default-features = false }
+
+# collections and concurrency
+lru = "0.16"
+moka = "0.12"
+rayon = "1.11"
+dashmap = "6.2"
+parking_lot = "0.12.3"
+crossbeam-channel = "0.5.13"
+either = { version = "1.16.0", default-features = false }
+
+# configuration
+dirs = "6.0.0"
+dotenvy = { version = "0.15.7", default-features = false }
+figment = { version = "0.10.19", default-features = false }
+
+# encoding
+hex = "0.4"
+base64 = "0.22"
+bytes = "1.12.1"
+
+# identifiers and randomness
+rand = "0.9"
+uuid = "1.24"
+rand_08 = { package = "rand", version = "0.8" }
+
+# time
+chrono = "0.4.42"
+humantime = "2.3"
+
+# retry
+backon = "1.6"
+backoff = "0.4.0"
+
+# macros and code generation
+quote = "1"
+ctor = "0.6"
+proc-macro2 = "1"
+auto_impl = "1.2.0"
+ambassador = "0.4.2"
+modular-bitfield = "0.13.1"
+static_assertions = { version = "1.1.0" }
+strum = { version = "0.27", default-features = false }
+syn = { version = "2", features = ["full", "extra-traits"] }
+derive_more = { version = "2.1.0", default-features = false }
+
+# no_std
+spin = "0.10"
+cfg-if = "1.0"
+alloc-no-stdlib = "2.0"
+
+# system
+libc = "0.2"
+rlimit = "0.11"
+hostname = "0.4.0"
+tokio-vsock = "0.7"
+tikv-jemallocator = "0.6"
+
+# tooling
+notify = "8.2"
+
+# rate limiting
+governor = "0.7"

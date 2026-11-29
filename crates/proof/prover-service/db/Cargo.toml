@@ -1,0 +1,38 @@
+[package]
+name = "base-prover-service-db"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[dependencies]
+# protocol
+base-prover-service-protocol.workspace = true
+
+# database
+futures.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres", "uuid", "chrono", "derive", "tls-rustls-ring"] }
+
+# serialization
+serde_json.workspace = true
+serde = { workspace = true, features = ["derive"] }
+strum = { workspace = true, features = ["derive"] }
+chrono = { workspace = true, features = ["serde"] }
+uuid = { workspace = true, features = ["v4", "serde"] }
+
+# error handling
+anyhow.workspace = true
+thiserror.workspace = true
+
+# tracing
+tracing.workspace = true
+
+[dev-dependencies]
+alloy-primitives.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+base-proof-primitives = { workspace = true, features = ["test-utils"] }
+
+[lints]
+workspace = true

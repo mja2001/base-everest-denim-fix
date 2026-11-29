@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+
+# Builds base-prover-nitro-host — the worker that claims proof jobs and forwards
+# them to the Nitro Enclave over vsock.
+
+# --- Builder ---
+FROM rust:1.96.0-trixie@sha256:58fe97504a0e4cbba5d85599619a589923d3e779472a6fb0840d58d1c4ba99d7 AS builder
+WORKDIR /app
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      git libclang-dev pkg-config curl build-essential protobuf-compiler && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY . .
+
+ARG TARGETARCH
+ARG PROFILE=release
+ARG CARGO_FEATURES=""
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,target=/app/target,id=prover-nitro-host-target-${TARGETARCH},sharing=locked \
+    cargo build --profile $PROFILE --locked --package base-prover-nitro-host --bin base-prover-nitro-host $CARGO_FEATURES && \
+    cp target/$([ "$PROFILE" = "dev" ] && echo debug || echo $PROFILE)/base-prover-nitro-host ./base-prover-nitro-host
+
+# --- Runtime ---
+FROM debian:trixie-slim@sha256:1d3c811171a08a5adaa4a163fbafd96b61b87aa871bbc7aa15431ac275d3d430
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl && \
+    rm -rf /var/lib/apt/lists/* && \
+    useradd -r -m -s /sbin/nologin base
+
+WORKDIR /app
+COPY --from=builder /app/base-prover-nitro-host ./
+COPY etc/docker/nitro-host/entrypoint.sh ./entrypoint.sh
+
+USER base
+
+ENTRYPOINT ["./entrypoint.sh"]

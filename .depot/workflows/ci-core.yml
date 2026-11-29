@@ -1,0 +1,189 @@
+name: CI Core
+on:
+  workflow_call:
+    inputs:
+      diff_base:
+        description: Git revision used as the base for affected-crate comparisons
+        required: false
+        type: string
+        default: ""
+      test_command:
+        required: true
+        type: string
+      clippy_command:
+        required: true
+        type: string
+      run_sigsegv:
+        required: false
+        type: boolean
+        default: false
+env:
+  CARGO_TERM_COLOR: always
+  RUSTC_WRAPPER: "sccache"
+permissions:
+  checks: write
+  contents: read
+jobs:
+  changes:
+    name: Detect Expensive CI Changes
+    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Keep the first parent so change detection can diff against it.
+          fetch-depth: 2
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            docker:
+              - '.depot/workflows/ci-core.yml'
+              - 'etc/docker/Dockerfile.*'
+              - 'etc/docker/docker-bake.hcl'
+              - 'etc/scripts/node/**'
+              - 'docker-compose.yml'
+              - '.env.mainnet'
+              - '.env.sepolia'
+              - '.dockerignore'
+  metadata-checks:
+    name: Metadata Checks
+    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: ./.depot/actions/setup
+        with:
+          tools: cargo-deny
+      - name: Validate Cargo.lock is up to date
+        run: cargo metadata --format-version 1 --no-deps --locked >/dev/null
+      - name: Validate SP1 guest Cargo.lock is up to date
+        run: cargo metadata --locked --format-version 1 --manifest-path crates/proof/zk/programs/succinct/Cargo.toml >/dev/null
+      - name: Check cargo-deny
+        run: cargo deny check bans --hide-inclusion-graph
+      - name: Check crate dependencies
+        run: ./etc/scripts/ci/check-crate-deps.sh
+      - name: Validate operator compose
+        run: docker compose config -q
+  format:
+    name: Format
+    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: ./.depot/actions/setup
+        with:
+          toolchain: nightly
+          components: rustfmt
+      - run: just check::format
+  rust:
+    name: Rust
+    # One sandbox so that Clippy and the tests share a single `target/` and
+    # toolchain/tool setup instead of each compiling the workspace from scratch.
+    # An 8-vCPU runner is slower per run than a larger one but uses fewer
+    # runner-weighted minutes for the same work.
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 120
+    env:
+      DIFF_BASE: ${{ inputs.diff_base }}
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ inputs.diff_base != '' && 2 || 1 }}
+      - uses: ./.depot/actions/setup
+        with:
+          native-deps: "true"
+          foundry: "true"
+          sp1: "true"
+          components: clippy
+          tools: cargo-nextest
+      # Later steps run even if an earlier one failed so that a lint failure does
+      # not hide test failures (and vice versa), matching the previous
+      # one-job-per-check reporting.
+      - name: Run clippy
+        run: ${{ inputs.clippy_command }}
+      - name: Clear prior JUnit report
+        if: ${{ !cancelled() }}
+        run: rm -f target/nextest/ci/test-results.xml
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        run: ${{ inputs.test_command }}
+      - name: Check for JUnit testcases
+        if: ${{ !cancelled() }}
+        id: junit-tests
+        shell: bash
+        run: |
+          if [ -f target/nextest/ci/test-results.xml ] && grep -q '<testcase[ >]' target/nextest/ci/test-results.xml; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Report test results
+        if: ${{ !cancelled() && steps.junit-tests.outputs.present == 'true' }}
+        uses: mikepenz/action-junit-report@6ef3fdcfcd5f0b5d14df3e659ef19b8c6820f93d # v6.6.1
+        with:
+          check_name: Test Results
+          report_paths: target/nextest/ci/test-results.xml
+  docker:
+    name: Docker
+    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - name: Set up Depot CLI
+        uses: depot/setup-action@91bc8495a33ebfc504ffc89e5674379ccf23c29c # v1
+      - name: Build Docker image
+        run: >-
+          depot bake --project "${{ vars.DEPOT_PROJECT_ID }}"
+          -f etc/docker/docker-bake.hcl base --load
+  test-musl-sigsegv:
+    name: Test SIGSEGV (musl)
+    if: inputs.run_sigsegv
+    runs-on: depot-ubuntu-latest # was: ubuntu-latest. Mapped standard GitHub runner to Depot equivalent.
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: ./.depot/actions/setup
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+      - name: Run SIGSEGV tests under musl
+        run: cargo test --locked -p base-cli-utils --test sigsegv_test --target x86_64-unknown-linux-musl

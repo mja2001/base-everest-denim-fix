@@ -1,0 +1,28 @@
+[package]
+name = "audit-archiver"
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "audit-archiver"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tower.workspace = true
+anyhow.workspace = true
+dotenvy.workspace = true
+jsonrpsee.workspace = true
+base-cli-utils.workspace = true
+audit-archiver-lib.workspace = true
+tracing = { workspace = true, features = ["std"] }
+clap = { workspace = true, features = ["derive", "env"] }

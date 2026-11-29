@@ -1,0 +1,43 @@
+[package]
+name = "audit-archiver-lib"
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tower-http.workspace = true
+async-trait.workspace = true
+jsonrpsee-types.workspace = true
+base-observability-events.workspace = true
+metrics = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["full"] }
+anyhow = { workspace = true, features = ["std"] }
+tracing = { workspace = true, features = ["std"] }
+chrono = { workspace = true, features = ["serde"] }
+thiserror = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["std", "derive"] }
+base-metrics = { workspace = true, features = ["metrics"] }
+jsonrpsee = { workspace = true, features = ["server", "macros"] }
+axum = { workspace = true, features = ["tokio", "http1", "json"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres", "chrono", "json", "migrate", "macros", "tls-rustls-ring"] }
+
+[dev-dependencies]
+testcontainers.workspace = true
+tower = { workspace = true, features = ["util"] }
+testcontainers-modules = { workspace = true, features = ["postgres"] }
+
+[features]
+default = [ "metrics" ]
+metrics = [
+	"base-metrics/metrics",
+	"base-observability-events/metrics",
+	"dep:metrics",
+	"tower-http/metrics",
+]

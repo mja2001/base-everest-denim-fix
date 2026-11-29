@@ -1,0 +1,53 @@
+[package]
+name = "base-proof-tee-nitro-host"
+description = "Host-side TEE proving backend for AWS Nitro Enclaves."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# base
+base-health.workspace = true
+base-proof-host.workspace = true
+base-proof-worker.workspace = true
+base-proof-preimage.workspace = true
+base-proof-contracts.workspace = true
+base-prover-service-client.workspace = true
+base-prover-service-protocol.workspace = true
+base-proof-tee-nitro-enclave.workspace = true
+base-proof-primitives = { workspace = true, features = ["std", "serde", "rpc-server"] }
+
+# crypto
+alloy-signer.workspace = true
+alloy-primitives.workspace = true
+k256 = { workspace = true, features = ["ecdsa"] }
+
+# async
+tokio-util.workspace = true
+async-trait.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "io-util", "net"] }
+
+# misc
+url.workspace = true
+eyre.workspace = true
+tower.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+jsonrpsee = { workspace = true, features = ["server", "macros"] }
+
+[dev-dependencies]
+reqwest.workspace = true
+alloy-genesis.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+base-common-genesis = { workspace = true, features = ["serde", "std"] }
+base-proof-primitives = { workspace = true, features = ["test-utils"] }
+
+[features]
+metrics = [ "base-proof-host/metrics" ]

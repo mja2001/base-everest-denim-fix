@@ -1,0 +1,106 @@
+use alloy_primitives::{Address, U256};
+use alloy_signer_local::PrivateKeySigner;
+use rand::{Rng, SeedableRng, rngs::StdRng};
+
+use crate::{utils::Result, workload::KeyStream};
+
+/// An account with funding and signing capability.
+#[derive(Debug, Clone)]
+pub struct FundedAccount {
+    /// Account address.
+    pub address: Address,
+    /// Signer for the account.
+    pub signer: PrivateKeySigner,
+    /// Current balance.
+    pub balance: U256,
+    /// Current nonce.
+    pub nonce: u64,
+}
+
+impl FundedAccount {
+    /// Creates a new account from a signer.
+    pub const fn new(signer: PrivateKeySigner) -> Self {
+        let address = signer.address();
+        Self { address, signer, balance: U256::ZERO, nonce: 0 }
+    }
+
+    /// Sets the account nonce.
+    pub const fn with_nonce(mut self, nonce: u64) -> Self {
+        self.nonce = nonce;
+        self
+    }
+
+    /// Gets the next nonce and increments.
+    pub const fn next_nonce(&mut self) -> u64 {
+        let nonce = self.nonce;
+        self.nonce += 1;
+        nonce
+    }
+}
+
+/// A pool of funded accounts for workload execution.
+#[derive(Debug, Clone)]
+pub struct AccountPool {
+    accounts: Vec<FundedAccount>,
+    selection_rng: StdRng,
+}
+
+impl AccountPool {
+    /// Creates a new pool of accounts.
+    pub fn new(seed: u64, count: usize) -> Result<Self> {
+        Self::with_offset(seed, count, 0)
+    }
+
+    /// Creates a new pool of accounts, skipping the first `offset` accounts.
+    pub fn with_offset(seed: u64, count: usize, offset: usize) -> Result<Self> {
+        let mut stream = KeyStream::from_seed(seed, offset)?;
+        let accounts = Self::collect_accounts(&mut stream, count)?;
+        Ok(Self { accounts, selection_rng: StdRng::seed_from_u64(seed) })
+    }
+
+    /// Creates a pool of accounts derived from a mnemonic phrase.
+    pub fn from_mnemonic(mnemonic: &str, count: usize, offset: usize) -> Result<Self> {
+        let mut stream = KeyStream::from_mnemonic(mnemonic, offset)?;
+        let accounts = Self::collect_accounts(&mut stream, count)?;
+        Ok(Self { accounts, selection_rng: StdRng::seed_from_u64(0) })
+    }
+
+    fn collect_accounts(stream: &mut KeyStream, count: usize) -> Result<Vec<FundedAccount>> {
+        let mut accounts = Vec::with_capacity(count);
+        for _ in 0..count {
+            accounts.push(FundedAccount::new(stream.next_signer()?));
+        }
+        Ok(accounts)
+    }
+
+    /// Returns the number of accounts in the pool.
+    pub const fn len(&self) -> usize {
+        self.accounts.len()
+    }
+
+    /// Checks if the pool is empty.
+    pub const fn is_empty(&self) -> bool {
+        self.accounts.is_empty()
+    }
+
+    /// Returns a slice of all accounts.
+    pub fn accounts(&self) -> &[FundedAccount] {
+        &self.accounts
+    }
+
+    /// Returns a mutable slice of all accounts.
+    pub fn accounts_mut(&mut self) -> &mut [FundedAccount] {
+        &mut self.accounts
+    }
+
+    /// Gets a random account from the pool.
+    pub fn random_account(&mut self) -> &mut FundedAccount {
+        let index = self.selection_rng.random_range(0..self.accounts.len());
+        &mut self.accounts[index]
+    }
+
+    /// Returns all addresses in the pool.
+    pub fn addresses(&self) -> Vec<Address> {
+        self.accounts.iter().map(|a| a.address).collect()
+    }
+}

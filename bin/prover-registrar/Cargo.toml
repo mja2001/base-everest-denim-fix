@@ -1,0 +1,35 @@
+[package]
+name = "base-proof-tee-registrar-bin"
+description = "Automated TEE prover signer registration service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "base-proof-tee-registrar"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Internal
+base-tx-manager.workspace = true
+reth-node-core = { workspace = true, features = ["otlp"] }
+base-cli-utils = { workspace = true, features = ["otlp"] }
+base-proof-tee-registrar = { workspace = true, features = ["metrics"] }
+
+# Alloy
+alloy-primitives.workspace = true
+alloy-signer-local.workspace = true
+
+# CLI / runtime
+url.workspace = true
+eyre.workspace = true
+serde.workspace = true
+humantime.workspace = true
+clap = { workspace = true, features = ["derive", "env"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

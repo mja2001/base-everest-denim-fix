@@ -1,0 +1,585 @@
+//! Reth compatibility implementations for Base consensus types.
+//!
+//! This module provides implementations of reth traits gated behind the `reth` feature flag,
+//! including `Compact`, `Envelope`, `ToTxCompact`, `FromTxCompact`, `Compress`, and
+//! `Decompress`.
+
+use alloc::{borrow::Cow, vec::Vec};
+
+use alloy_consensus::{
+    Header, Receipt, Sealed, Signed, TxEip1559, TxEip2930, TxEip7702, TxLegacy, TxReceipt,
+    constants::EIP7702_TX_TYPE_ID,
+};
+use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256};
+use bytes::{Buf, BufMut};
+use reth_codecs::{
+    Compact, CompactZstd, DecompressError,
+    txtype::{
+        COMPACT_EXTENDED_IDENTIFIER_FLAG, COMPACT_IDENTIFIER_EIP1559, COMPACT_IDENTIFIER_EIP2930,
+        COMPACT_IDENTIFIER_LEGACY,
+    },
+};
+
+use crate::{
+    BASE_TX_TYPE_ID, BaseBlock, BaseReceipt, BaseTxEnvelope, BaseTypedTransaction,
+    DEPOSIT_TX_TYPE_ID, DepositReceipt, OpTxType, TxBase, TxBaseReceipt, TxDeposit,
+};
+
+// ---------------------------------------------------------------------------
+// Compact – TxDeposit
+// ---------------------------------------------------------------------------
+
+/// Helper struct for deriving `Compact` on deposit transactions.
+///
+/// 1:1 with [`TxDeposit`] but uses `Option<u128>` for `mint` so the bitflag
+/// encoding can omit the zero case.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Compact)]
+#[reth_codecs(crate = "reth_codecs")]
+pub struct CompactTxDeposit {
+    /// Hash that uniquely identifies the source of the deposit.
+    pub source_hash: B256,
+    /// The address of the sender account.
+    pub from: Address,
+    /// The recipient or contract creation target.
+    pub to: TxKind,
+    /// The ETH value to mint on L2.
+    pub mint: Option<u128>,
+    /// The ETH value to send.
+    pub value: U256,
+    /// The gas limit for the L2 transaction.
+    pub gas_limit: u64,
+    /// Whether this transaction is exempt from the L2 gas limit.
+    pub is_system_transaction: bool,
+    /// Calldata.
+    pub input: Bytes,
+}
+
+impl Compact for TxDeposit {
+    fn to_compact<B>(&self, buf: &mut B) -> usize
+    where
+        B: BufMut + AsMut<[u8]>,
+    {
+        let tx = CompactTxDeposit {
+            source_hash: self.source_hash,
+            from: self.from,
+            to: self.to,
+            mint: match self.mint {
+                0 => None,
+                v => Some(v),
+            },
+            value: self.value,
+            gas_limit: self.gas_limit,
+            is_system_transaction: self.is_system_transaction,
+            input: self.input.clone(),
+        };
+        tx.to_compact(buf)
+    }
+
+    fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
+        let (tx, remaining) = CompactTxDeposit::from_compact(buf, len);
+        let alloy_tx = Self {
+            source_hash: tx.source_hash,
+            from: tx.from,
+            to: tx.to,
+            mint: tx.mint.unwrap_or_default(),
+            value: tx.value,
+            gas_limit: tx.gas_limit,
+            is_system_transaction: tx.is_system_transaction,
+            input: tx.input,
+        };
+        (alloy_tx, remaining)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compact – OpTxType
+// ---------------------------------------------------------------------------
+
+impl Compact for OpTxType {
+    fn to_compact<B>(&self, buf: &mut B) -> usize
+    where
+        B: BufMut + AsMut<[u8]>,
+    {
+        match self {
+            Self::Legacy => COMPACT_IDENTIFIER_LEGACY,
+            Self::Eip2930 => COMPACT_IDENTIFIER_EIP2930,
+            Self::Eip1559 => COMPACT_IDENTIFIER_EIP1559,
+            Self::Eip7702 => {
+                buf.put_u8(EIP7702_TX_TYPE_ID);
+                COMPACT_EXTENDED_IDENTIFIER_FLAG
+            }
+            Self::Deposit => {
+                buf.put_u8(DEPOSIT_TX_TYPE_ID);
+                COMPACT_EXTENDED_IDENTIFIER_FLAG
+            }
+            Self::Base => {
+                buf.put_u8(BASE_TX_TYPE_ID);
+                COMPACT_EXTENDED_IDENTIFIER_FLAG
+            }
+        }
+    }
+
+    fn from_compact(mut buf: &[u8], identifier: usize) -> (Self, &[u8]) {
+        (
+            match identifier {
+                COMPACT_IDENTIFIER_LEGACY => Self::Legacy,
+                COMPACT_IDENTIFIER_EIP2930 => Self::Eip2930,
+                COMPACT_IDENTIFIER_EIP1559 => Self::Eip1559,
+                COMPACT_EXTENDED_IDENTIFIER_FLAG => {
+                    let extended_identifier = buf.get_u8();
+                    match extended_identifier {
+                        EIP7702_TX_TYPE_ID => Self::Eip7702,
+                        DEPOSIT_TX_TYPE_ID => Self::Deposit,
+                        BASE_TX_TYPE_ID => Self::Base,
+                        _ => panic!("Unsupported OpTxType identifier: {extended_identifier}"),
+                    }
+                }
+                _ => panic!("Unknown identifier for OpTxType: {identifier}"),
+            },
+            buf,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compact – BaseTypedTransaction
+// ---------------------------------------------------------------------------
+
+impl Compact for BaseTypedTransaction {
+    fn to_compact<B>(&self, out: &mut B) -> usize
+    where
+        B: BufMut + AsMut<[u8]>,
+    {
+        let identifier = self.tx_type().to_compact(out);
+        match self {
+            Self::Legacy(tx) => tx.to_compact(out),
+            Self::Eip2930(tx) => tx.to_compact(out),
+            Self::Eip1559(tx) => tx.to_compact(out),
+            Self::Eip7702(tx) => tx.to_compact(out),
+            Self::Deposit(tx) => tx.to_compact(out),
+            Self::Base(tx) => tx.to_compact(out),
+        };
+        identifier
+    }
+
+    fn from_compact(buf: &[u8], identifier: usize) -> (Self, &[u8]) {
+        let (tx_type, buf) = OpTxType::from_compact(buf, identifier);
+        match tx_type {
+            OpTxType::Legacy => {
+                let (tx, buf) = Compact::from_compact(buf, buf.len());
+                (Self::Legacy(tx), buf)
+            }
+            OpTxType::Eip2930 => {
+                let (tx, buf) = Compact::from_compact(buf, buf.len());
+                (Self::Eip2930(tx), buf)
+            }
+            OpTxType::Eip1559 => {
+                let (tx, buf) = Compact::from_compact(buf, buf.len());
+                (Self::Eip1559(tx), buf)
+            }
+            OpTxType::Eip7702 => {
+                let (tx, buf) = Compact::from_compact(buf, buf.len());
+                (Self::Eip7702(tx), buf)
+            }
+            OpTxType::Deposit => {
+                let (tx, buf) = Compact::from_compact(buf, buf.len());
+                (Self::Deposit(tx), buf)
+            }
+            OpTxType::Base => {
+                let (tx, buf) = TxBase::from_compact(buf, buf.len());
+                (Self::Base(tx), buf)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ToTxCompact / FromTxCompact – BaseTxEnvelope
+// ---------------------------------------------------------------------------
+
+impl reth_codecs::alloy::transaction::ToTxCompact for BaseTxEnvelope {
+    fn to_tx_compact(&self, buf: &mut (impl BufMut + AsMut<[u8]>)) {
+        match self {
+            Self::Legacy(tx) => {
+                tx.tx().to_compact(buf);
+            }
+            Self::Eip2930(tx) => {
+                tx.tx().to_compact(buf);
+            }
+            Self::Eip1559(tx) => {
+                tx.tx().to_compact(buf);
+            }
+            Self::Eip7702(tx) => {
+                tx.tx().to_compact(buf);
+            }
+            Self::Deposit(tx) => {
+                tx.to_compact(buf);
+            }
+            Self::Base(tx) => {
+                tx.to_compact(buf);
+            }
+        };
+    }
+}
+
+impl reth_codecs::alloy::transaction::FromTxCompact for BaseTxEnvelope {
+    type TxType = OpTxType;
+
+    fn from_tx_compact(buf: &[u8], tx_type: OpTxType, signature: Signature) -> (Self, &[u8]) {
+        match tx_type {
+            OpTxType::Legacy => {
+                let (tx, buf) = TxLegacy::from_compact(buf, buf.len());
+                let tx = Signed::new_unhashed(tx, signature);
+                (Self::Legacy(tx), buf)
+            }
+            OpTxType::Eip2930 => {
+                let (tx, buf) = TxEip2930::from_compact(buf, buf.len());
+                let tx = Signed::new_unhashed(tx, signature);
+                (Self::Eip2930(tx), buf)
+            }
+            OpTxType::Eip1559 => {
+                let (tx, buf) = TxEip1559::from_compact(buf, buf.len());
+                let tx = Signed::new_unhashed(tx, signature);
+                (Self::Eip1559(tx), buf)
+            }
+            OpTxType::Eip7702 => {
+                let (tx, buf) = TxEip7702::from_compact(buf, buf.len());
+                let tx = Signed::new_unhashed(tx, signature);
+                (Self::Eip7702(tx), buf)
+            }
+            OpTxType::Deposit => {
+                let (tx, buf) = TxDeposit::from_compact(buf, buf.len());
+                let tx = Sealed::new(tx);
+                (Self::Deposit(tx), buf)
+            }
+            OpTxType::Base => {
+                let (tx, buf) = Compact::from_compact(buf, buf.len());
+                // A Base transaction carries sender_auth / payer_auth inside the signed
+                // payload itself, so the outer envelope signature is only a
+                // placeholder mandated by the trait contract.
+                let _ = signature;
+                (Self::Base(tx), buf)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Envelope – BaseTxEnvelope
+// ---------------------------------------------------------------------------
+
+/// Placeholder signature used for transaction types without an ECDSA signature.
+const PLACEHOLDER_SIGNATURE: Signature = Signature::new(U256::ZERO, U256::ZERO, false);
+
+impl reth_codecs::alloy::transaction::Envelope for BaseTxEnvelope {
+    fn signature(&self) -> &Signature {
+        match self {
+            Self::Legacy(tx) => tx.signature(),
+            Self::Eip2930(tx) => tx.signature(),
+            Self::Eip1559(tx) => tx.signature(),
+            Self::Eip7702(tx) => tx.signature(),
+            // The `Envelope` trait forces a `&Signature` return, so neither variant can
+            // signal absence the way `BaseTxEnvelope::signature` (which returns `Option`)
+            // does. Both Deposit and Base transactions carry their own auth model
+            // and have no meaningful ECDSA signature: callers MUST NOT feed this value
+            // into ECDSA recovery — it is an all-zero placeholder.
+            Self::Deposit(_) | Self::Base(_) => &PLACEHOLDER_SIGNATURE,
+        }
+    }
+
+    fn tx_type(&self) -> Self::TxType {
+        Self::tx_type(self)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compact – BaseTxEnvelope (via CompactEnvelope)
+// ---------------------------------------------------------------------------
+
+impl Compact for BaseTxEnvelope {
+    fn to_compact<B>(&self, buf: &mut B) -> usize
+    where
+        B: BufMut + AsMut<[u8]>,
+    {
+        reth_codecs::alloy::transaction::CompactEnvelope::to_compact(self, buf)
+    }
+
+    fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
+        reth_codecs::alloy::transaction::CompactEnvelope::from_compact(buf, len)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compact – BaseReceipt (via CompactZstd helper)
+// ---------------------------------------------------------------------------
+
+/// Backward-compatible `Compact` wrapper for the Base transaction committed phase
+/// count stored as the trailing field of [`CompactBaseReceipt`].
+///
+/// A plain `u64` field would be bit-packed into the derive's flags header and
+/// change the layout of every receipt already on disk. As the trailing custom
+/// field, this wrapper instead reads whatever bytes remain, so the addition is
+/// backward compatible:
+///
+/// * `to_compact` writes the count as trimmed big-endian bytes, which is nothing
+///   for `0`, so non-Base receipts stay byte-identical to the existing
+///   on-disk format.
+/// * `from_compact` decodes an empty remainder as `0`, so receipts written
+///   before this field existed decode unchanged.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct CompactCommittedPhases(u64);
+
+impl Compact for CompactCommittedPhases {
+    fn to_compact<B>(&self, buf: &mut B) -> usize
+    where
+        B: BufMut + AsMut<[u8]>,
+    {
+        self.0.to_compact(buf)
+    }
+
+    fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
+        let (committed_phases, buf) = u64::from_compact(buf, len);
+        (Self(committed_phases), buf)
+    }
+}
+
+#[derive(CompactZstd)]
+#[reth_codecs(crate = "reth_codecs")]
+#[reth_zstd(
+    compressor = reth_zstd_compressors::with_receipt_compressor,
+    decompressor = reth_zstd_compressors::with_receipt_decompressor
+)]
+struct CompactBaseReceipt<'a> {
+    tx_type: OpTxType,
+    success: bool,
+    cumulative_gas_used: u64,
+    #[expect(clippy::owned_cow)]
+    logs: Cow<'a, Vec<alloy_primitives::Log>>,
+    deposit_nonce: Option<u64>,
+    deposit_receipt_version: Option<u64>,
+    /// Base transaction committed phase count. `0` for non-Base receipts. Must remain
+    /// the last field — see [`CompactCommittedPhases`] for the
+    /// backward-compatibility contract with pre-existing on-disk receipts.
+    base_tx_committed_phases: CompactCommittedPhases,
+}
+
+impl<'a> From<&'a BaseReceipt> for CompactBaseReceipt<'a> {
+    fn from(receipt: &'a BaseReceipt) -> Self {
+        Self {
+            success: receipt.status(),
+            cumulative_gas_used: receipt.cumulative_gas_used(),
+            logs: Cow::Borrowed(&receipt.as_receipt().logs),
+            deposit_nonce: if let BaseReceipt::Deposit(receipt) = receipt {
+                receipt.deposit_nonce
+            } else {
+                None
+            },
+            deposit_receipt_version: if let BaseReceipt::Deposit(receipt) = receipt {
+                receipt.deposit_receipt_version
+            } else {
+                None
+            },
+            base_tx_committed_phases: CompactCommittedPhases(
+                if let BaseReceipt::Base(receipt) = receipt { receipt.committed_phases } else { 0 },
+            ),
+            tx_type: receipt.tx_type(),
+        }
+    }
+}
+
+impl From<CompactBaseReceipt<'_>> for BaseReceipt {
+    fn from(receipt: CompactBaseReceipt<'_>) -> Self {
+        let CompactBaseReceipt {
+            tx_type,
+            success,
+            cumulative_gas_used,
+            logs,
+            deposit_nonce,
+            deposit_receipt_version,
+            base_tx_committed_phases,
+        } = receipt;
+
+        let inner =
+            Receipt { status: success.into(), cumulative_gas_used, logs: logs.into_owned() };
+
+        match tx_type {
+            OpTxType::Legacy => Self::Legacy(inner),
+            OpTxType::Eip2930 => Self::Eip2930(inner),
+            OpTxType::Eip1559 => Self::Eip1559(inner),
+            OpTxType::Eip7702 => Self::Eip7702(inner),
+            OpTxType::Deposit => {
+                Self::Deposit(DepositReceipt { inner, deposit_nonce, deposit_receipt_version })
+            }
+            OpTxType::Base => Self::Base(TxBaseReceipt::new(inner, base_tx_committed_phases.0)),
+        }
+    }
+}
+
+impl Compact for BaseReceipt {
+    fn to_compact<B>(&self, buf: &mut B) -> usize
+    where
+        B: BufMut + AsMut<[u8]>,
+    {
+        CompactBaseReceipt::from(self).to_compact(buf)
+    }
+
+    fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
+        let (receipt, buf) = CompactBaseReceipt::from_compact(buf, len);
+        (receipt.into(), buf)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compress / Decompress (reth-db-api)
+// ---------------------------------------------------------------------------
+
+impl reth_db_api::table::Compress for BaseTxEnvelope {
+    type Compressed = Vec<u8>;
+
+    fn compress_to_buf<B: BufMut + AsMut<[u8]>>(&self, buf: &mut B) {
+        let _ = Compact::to_compact(self, buf);
+    }
+}
+
+impl reth_db_api::table::Decompress for BaseTxEnvelope {
+    fn decompress(value: &[u8]) -> Result<Self, DecompressError> {
+        let (obj, _) = Compact::from_compact(value, value.len());
+        Ok(obj)
+    }
+}
+
+impl reth_db_api::table::Compress for BaseReceipt {
+    type Compressed = Vec<u8>;
+
+    fn compress_to_buf<B: BufMut + AsMut<[u8]>>(&self, buf: &mut B) {
+        let _ = Compact::to_compact(self, buf);
+    }
+}
+
+impl reth_db_api::table::Decompress for BaseReceipt {
+    fn decompress(value: &[u8]) -> Result<Self, DecompressError> {
+        let (obj, _) = Compact::from_compact(value, value.len());
+        Ok(obj)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DepositReceiptExt trait
+// ---------------------------------------------------------------------------
+
+/// Trait for accessing deposit receipt fields on a [`reth_primitives_traits::Receipt`].
+pub trait DepositReceiptExt: reth_primitives_traits::Receipt {
+    /// Returns a mutable reference to the inner deposit receipt, if this is a deposit.
+    fn as_deposit_receipt_mut(&mut self) -> Option<&mut DepositReceipt>;
+
+    /// Returns a reference to the inner deposit receipt, if this is a deposit.
+    fn as_deposit_receipt(&self) -> Option<&DepositReceipt>;
+
+    /// Returns a reference to the inner Base transaction receipt, if this is one.
+    fn as_base_tx_receipt(&self) -> Option<&TxBaseReceipt>;
+}
+
+impl DepositReceiptExt for BaseReceipt {
+    fn as_base_tx_receipt(&self) -> Option<&TxBaseReceipt> {
+        match self {
+            Self::Base(receipt) => Some(receipt),
+            _ => None,
+        }
+    }
+
+    fn as_deposit_receipt_mut(&mut self) -> Option<&mut DepositReceipt> {
+        match self {
+            Self::Deposit(receipt) => Some(receipt),
+            _ => None,
+        }
+    }
+
+    fn as_deposit_receipt(&self) -> Option<&DepositReceipt> {
+        match self {
+            Self::Deposit(receipt) => Some(receipt),
+            _ => None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BaseBlockBody / BasePrimitives
+// ---------------------------------------------------------------------------
+
+/// Base-specific block body type.
+pub type BaseBlockBody = <BaseBlock as reth_primitives_traits::Block>::Body;
+
+/// Primitive types for the Base node.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct BasePrimitives;
+
+impl reth_primitives_traits::NodePrimitives for BasePrimitives {
+    type Block = BaseBlock;
+    type BlockHeader = Header;
+    type BlockBody = BaseBlockBody;
+    type SignedTx = BaseTxEnvelope;
+    type Receipt = BaseReceipt;
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy_consensus::Receipt;
+    use alloy_primitives::Log;
+
+    use super::*;
+
+    #[test]
+    fn compact_committed_phases_zero_writes_nothing_and_decodes_zero() {
+        // A zero count must encode to zero bytes so non-Base receipts keep the
+        // pre-existing on-disk format.
+        let mut buf = Vec::new();
+        let written = CompactCommittedPhases(0).to_compact(&mut buf);
+        assert_eq!(written, 0);
+        assert!(buf.is_empty());
+
+        // An empty trailing buffer (a receipt written before this field existed)
+        // must decode to zero rather than panic.
+        let (decoded, rest) = CompactCommittedPhases::from_compact(&[], 0);
+        assert_eq!(decoded, CompactCommittedPhases(0));
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn base_receipt_compact_decode_tolerates_missing_committed_phases() {
+        // A non-Base receipt encodes with zero trailing bytes, so its `Compact`
+        // byte stream is identical to receipts written before the
+        // `base_tx_committed_phases` field existed.
+        let receipt = BaseReceipt::Legacy(Receipt {
+            status: true.into(),
+            cumulative_gas_used: 21_000,
+            logs: vec![Log::default()],
+        });
+
+        let mut buf = Vec::new();
+        let len = receipt.to_compact(&mut buf);
+        let (decoded, _) = BaseReceipt::from_compact(&buf, len);
+
+        assert_eq!(decoded, receipt);
+    }
+
+    #[test]
+    fn base_receipt_compact_roundtrips_base_tx_committed_phases() {
+        // A count that needs more than one byte must survive the trailing-field
+        // round-trip; dropping or reordering the field would decode it as `0`.
+        let receipt = BaseReceipt::Base(crate::TxBaseReceipt::new(
+            Receipt {
+                status: false.into(),
+                cumulative_gas_used: 21_000,
+                logs: vec![Log::default()],
+            },
+            1_000,
+        ));
+
+        let mut buf = Vec::new();
+        let len = receipt.to_compact(&mut buf);
+        let (decoded, _) = BaseReceipt::from_compact(&buf, len);
+
+        assert_eq!(decoded, receipt);
+    }
+}

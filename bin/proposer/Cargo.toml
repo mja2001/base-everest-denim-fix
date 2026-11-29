@@ -1,0 +1,24 @@
+[package]
+name = "base-proposer-bin"
+description = "Base Proposer Binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "base-proposer"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+eyre.workspace = true
+clap = { workspace = true, features = ["derive", "env"] }
+tokio = { workspace = true, features = ["full"] }
+reth-node-core = { workspace = true, features = ["otlp"] }
+base-cli-utils = { workspace = true, features = ["otlp"] }
+base-proposer = { workspace = true, features = ["metrics"] }
